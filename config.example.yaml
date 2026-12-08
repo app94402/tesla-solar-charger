@@ -1,0 +1,68 @@
+# Example config. Copy to config.yaml (which git ignores) and fill in your own values.
+# Start with control.dry_run: true and watch a sunny day before going live.
+
+solar:
+  url: http://<pi-address>:8000/metrics    # solar_power_metrics service
+  token: null                              # set if you add a bearer token to the service
+
+tesla:
+  proxy_url: http://127.0.0.1:8080
+  vehicles:                                # one Wall Connector: only one car charges at a time
+    - name: car_1
+      vin: CHANGE_ME                       # 17-character VIN
+    - name: car_2
+      vin: CHANGE_ME                       # remove this entry if you have one car
+  priority: lowest_soc                     # if both report plugged in: lowest_soc | in_order (list order above)
+  total_max_amps: 32                       # Wall Connector
+
+site:
+  latitude: 0.0                            # your location, for the weather forecast (2 decimals is plenty)
+  longitude: 0.0
+  pv_scale_kw: 11.0                        # only for hours not yet learned; each hour's ratio is learned from the inverters
+  pv_peak_kw: 12.0                         # the array never makes more than this (summer peak >10 kW)
+  typical_house_kw: 0.6                    # starting guess; learned from the metrics over time
+  fallback_sunrise: "07:00"                # used only when there is no forecast
+  fallback_sunset: "16:45"
+
+limits:
+  battery_kwh: 37.5
+  sunset_target_soc: 90      # bank should reach this by sunset when tomorrow looks poor
+  sunset_target_good_soc: 60 # ...and only this when tomorrow is forecast good (sun goes straight to the car)
+  car_floor_soc: 35          # the car never pulls the bank below this (left for other devices overnight)
+  day_borrow_floor_soc: 40   # sunny days: the car may borrow from the bank in daytime, never below this
+  morning_floor_min: 30      # lowest projected SoC when solar takes over next morning (clear day ahead; bank refills tomorrow)
+  morning_floor_max: 60      # projected SoC kept when the day ahead looks poor
+  battery_max_charge_kw: 6.7    # bank max charge rate
+  taper_start_soc: 90
+  taper_end_kw: 0.5
+  min_amps: 5
+  max_amps: 29               # car max ~7 kW at 240 V (Wall Connector itself allows 32)
+  inverter_max_kw: 9.5       # both inverters together: 2 x 5 kW split-phase (one per 120 V leg); each leg is held to half
+  default_voltage: 240
+  deadband_kw: 0.25
+  probe_step_amps: 1
+  reserve_margin_kwh: 1.5
+  max_battery_to_car_kw: 3.0
+
+control:
+  dry_run: true               # log decisions only; set false once you trust them
+  tick_s: 10                  # adjust the current every 10 s
+  hands_off_from: "18:00"     # from 18:00 to 10:00 the car may be on the grid:
+  hands_off_until: "10:00"    #   never adjust or stop it (same from/until = always control)
+  idle_car_poll_s: 120       # car polling when not charging (no wake-up)
+  start_delay_s: 90          # surplus must last this long before starting
+  stop_delay_s: 180          # deficit must last this long before stopping (holds min amps meanwhile)
+  min_cycle_s: 300           # minimum time between start/stop
+  wake_retry_s: 600
+  probe_cooldown_s: 300      # after PV fails to follow a probe, wait before probing again
+  urgent_deficit_kw: 3.0     # stop immediately if the bank is losing more than this and the target is 0
+  metrics_stale_s: 120       # stop charging if the solar service is silent this long
+
+planner:
+  interval_min: 60
+  night_max_amps: 10         # overnight cap (5-10 A) when the next day is clear and the bank was full at sunset; else 5 A; 0 disables
+
+status:
+  host: 127.0.0.1
+  port: 8090
+data_dir: /data

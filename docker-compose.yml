@@ -1,0 +1,32 @@
+services:
+  # Bluetooth bridge to the car (github.com/wimaha/TeslaBleHttpProxy).
+  # Pair once at http://localhost:8080/dashboard. It has no auth, so it only listens on localhost.
+  tesla-ble-proxy:
+    image: wimaha/tesla-ble-http-proxy:2.5.0
+    container_name: tesla-ble-proxy
+    restart: unless-stopped
+    network_mode: host
+    privileged: true
+    cap_add: [NET_ADMIN, SYS_ADMIN]
+    environment:
+      - httpListenAddress=127.0.0.1:8080
+      - vehicleDataCacheTime=5
+      # Uncomment if other Bluetooth devices on this PC stop working:
+      # - releaseAdapterWhenIdle=true
+      # - connectionTimeout=10
+    volumes:
+      - ./data/tesla-key:/key
+      - /var/run/dbus:/var/run/dbus
+
+  controller:
+    build: ./controller
+    container_name: solar-charge-controller
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TZ=${TZ:-UTC}             # set TZ in .env, e.g. TZ=Europe/Berlin
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data/controller:/data
+    depends_on: [tesla-ble-proxy]
+

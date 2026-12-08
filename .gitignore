@@ -1,0 +1,8 @@
+# private, machine-specific
+config.yaml
+.env
+data/
+*.pem
+# python
+__pycache__/
+*.pyc
