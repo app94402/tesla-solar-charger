@@ -6,3 +6,7 @@ data/
 # python
 __pycache__/
 *.pyc
+# local development run (see README)
+controller/dev-config.yaml
+controller/dev-data/
+.venv/

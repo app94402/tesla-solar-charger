@@ -62,32 +62,112 @@ full may be throttled, so they can only raise an hour's value. An hour never mea
 **Near full,** the inverters throttle the panels to what the house, car and bank take. The
 controller then raises the car 1 A at a time and keeps going while PV follows.
 
-## Setup
+## Running the app
 
-1. `cp config.example.yaml config.yaml` and fill in the metrics URL, your VINs, your location
-   (2 decimals is enough) and your battery, inverter and charger limits. Put your time zone in `.env`,
-   e.g. `TZ=America/New_York`.
-2. `docker compose up -d --build`
-3. **Pair each car once.** Open <http://localhost:8080/dashboard>, generate a *Charging Manager* key, enter the
-   VIN with the car awake, then tap your key card on the console. If the car says it's connected to
-   the maximum number of Bluetooth devices, turn off Bluetooth on nearby phones for a minute.
-   A Charging Manager key can only read data and control charging; it can't unlock or drive the car.
-4. **Watch a sunny day in dry run:** `docker logs -f solar-charge-controller`. History is saved in
-   `data/controller/history-*.csv`.
-5. **Go live:** set `control.dry_run: false`, then `docker compose up -d --force-recreate controller`
-   (needed after any change to `config.yaml`).
+### Requirements
 
-The containers restart on their own after a reboot or crash.
+- A Linux machine within Bluetooth range of where the car charges (about 10 m, few walls), with a
+  Bluetooth adapter and BlueZ (`bluetoothd` running). A Raspberry Pi works.
+- Docker Engine with the Compose plugin (`docker compose version` should work). To run Docker
+  without `sudo`: `sudo usermod -aG docker $USER`, then log out and back in.
+- A solar metrics service the machine can reach over HTTP (see `solar.url`).
+- Ports `8080` (Bluetooth proxy) and `8090` (controller status) free on `127.0.0.1`.
 
-## Day-to-day
+### First start
 
 ```bash
-curl -s localhost:8090/status | jq          # reading, cars, plan, decision, learned profile
-curl -X POST localhost:8090/mode/observe    # hands off (e.g. you want a full-speed charge from the app)
-curl -X POST localhost:8090/mode/auto       # back to automatic
-curl -X POST localhost:8090/replan          # re-run the hourly planner now
+git clone https://github.com/app94402/tesla-solar-charger.git
+cd tesla-solar-charger
+cp config.example.yaml config.yaml      # then edit it (see below)
+echo "TZ=America/New_York" > .env       # your time zone
+docker compose up -d --build            # starts the Bluetooth proxy and the controller
+docker compose ps                       # both should show "Up"
+```
+
+In `config.yaml`, fill in at least:
+- `solar.url`: your metrics service.
+- `tesla.vehicles`: a name and VIN per car (delete the second entry if you have one car).
+- `site.latitude` / `site.longitude`: your location for the forecast (2 decimals is enough).
+- `limits`: your bank size and charge rate, inverter rating and car/charger amps.
+
+Leave `control.dry_run: true` for now: the controller then only logs what it would do.
+
+### Pair each car (once per car)
+
+1. Open <http://localhost:8080/dashboard> on the machine and generate a **Charging Manager** key.
+   It can only read data and control charging; it can't unlock or drive the car.
+2. Wake the car (open a door or the Tesla app), enter its VIN and send the key.
+3. Within about 30 seconds, tap your key card on the card reader behind the cupholders. The key
+   shows up in the car under **Controls → Locks**.
+
+If the request fails with "already connected to the maximum number of BLE devices", turn off
+Bluetooth on nearby phones for a minute and send it again.
+
+### Watch, then go live
+
+```bash
+docker logs -f solar-charge-controller  # one line every 10 s: PV, load, bank %, cars, target amps, reason
+```
+
+Each car should appear as e.g. `[car_1 Charging 45%/80% 16A]` rather than `asleep`. Once the
+decisions look right over a sunny day, set `control.dry_run: false` in `config.yaml` and apply it:
+
+```bash
+docker compose up -d --force-recreate controller   # needed after every config.yaml change
+```
+
+The containers start on boot and restart after a crash (`restart: unless-stopped`), as long as
+Docker itself starts on boot (`sudo systemctl enable docker`).
+
+### Everyday commands
+
+```bash
+docker compose ps                                   # are both containers up?
+docker logs -f solar-charge-controller              # live decisions
+docker logs --since 1h tesla-ble-proxy              # Bluetooth errors
+docker compose restart controller                   # restart the controller only
+docker compose down                                 # stop everything (charging is left as it is)
+docker compose up -d                                # start again
+
+curl -s localhost:8090/status | jq                  # reading, cars, plan, decision, learned profile
+curl -X POST localhost:8090/mode/observe            # hands off, e.g. for a full-speed charge from the app
+curl -X POST localhost:8090/mode/auto               # back to automatic
+curl -X POST localhost:8090/replan                  # re-run the hourly planner now
+```
+
+History is saved in `data/controller/history-YYYY-MM-DD.csv`, and the learned solar profile in
+`data/controller/state.json`.
+
+### Updating
+
+```bash
+git pull
+docker compose up -d --build            # rebuilds the controller; config.yaml and data/ are kept
+```
+
+### Tests
+
+```bash
 docker compose run --rm --no-deps controller python -m unittest discover -t . -s tests
 ```
+
+### Running the controller without Docker (development)
+
+The Bluetooth proxy still runs in Docker; only the controller runs from source. Use a copy of the
+config with `control.dry_run: true` and a local data folder:
+
+```bash
+docker compose up -d tesla-ble-proxy
+cd controller
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+sed -e 's|^data_dir: .*|data_dir: ./dev-data|' -e 's|dry_run: false|dry_run: true|' ../config.yaml > dev-config.yaml
+CONFIG=dev-config.yaml python -m app.main
+python -m unittest discover -t . -s tests
+```
+
+Stop the Docker controller first (`docker compose stop controller`) so the two don't both send
+commands to the car.
 
 Which Bluetooth name belongs to which car:
 `python3 -c "import hashlib,sys; print('S'+hashlib.sha1(sys.argv[1].encode()).hexdigest()[:16]+'C')" YOURVIN`
