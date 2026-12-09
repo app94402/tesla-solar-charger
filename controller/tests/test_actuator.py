@@ -120,6 +120,20 @@ class ExternalChange(unittest.TestCase):
         a.step(10, can_probe=False, urgent_stop=False)
         self.assertEqual(t.sets, [])
 
+    def test_slow_read_started_before_command_is_stamped_with_its_start(self):
+        from datetime import datetime
+        from app.clients import CarState
+        t = self.Tesla()
+        a = Actuator("car", t, Limits(), CTL, ProbeGate(300))
+        def slow_read():
+            # the read began before our command; the car still reports the old 20 A
+            a.commanded, a.commanded_at = 5, time.time() + 10
+            return CarState("Charging", 44, 100, 20, 240, 20, 32, datetime.now())
+        t.charge_state = slow_read
+        a._fetch()
+        a.step(5, can_probe=False, urgent_stop=False)
+        self.assertEqual(t.sets, [])     # trusts its own 5 A command, no flip back to 20 A
+
 
 if __name__ == "__main__":
     unittest.main()

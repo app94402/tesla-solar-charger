@@ -268,7 +268,12 @@ class Actuator:
             self._poller.start()
 
     def _fetch(self):
+        # Stamp the reading with when the request started: a Bluetooth read can take many
+        # seconds, and one that began before our last command must not count as newer than it.
+        started = datetime.now()
         car = self.tesla.charge_state()
+        if car is not None:
+            car = replace(car, fetched_at=started)
         if car is None and self.car and (datetime.now() - self.car.fetched_at).total_seconds() < self.KEEP_S:
             return          # a missed Bluetooth reply: keep the recent state rather than flip to "asleep"
         self.car = car
