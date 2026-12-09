@@ -28,7 +28,7 @@ class Limits:
     probe_step_amps: int = 1
     reserve_margin_kwh: float = 1.5    # slack for forecast and measurement error
     max_battery_to_car_kw: float = 3.0 # cap on daytime battery->car when a plan allows it
-    sunset_target_soc: float = 90.0    # bank should reach this by sunset; sun beyond that goes to the car
+    sunset_target_soc: float = 80.0    # bank should reach this by sunset; sun beyond that goes to the car
     sunset_target_good_soc: float = 70.0  # ...or only this when tomorrow's forecast is good
 
 

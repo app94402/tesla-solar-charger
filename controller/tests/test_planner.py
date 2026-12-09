@@ -102,13 +102,13 @@ CAR_MAX = LIM.max_amps * LIM.default_voltage / 1000.0
 class SunsetTarget(unittest.TestCase):
     def test_car_first_when_peak_overflow_refills_bank(self):
         now, f = afternoon(12.0, cloud=60)          # 4 h x (12 - 0.5 - car) overflow ~15 kWh
-        share, why = sunset_bank_share(80, 12.0, 0.5, 0.5, now, f, LIM)   # needs 3.75 kWh
+        share, why = sunset_bank_share(70, 12.0, 0.5, 0.5, now, f, LIM)   # needs 3.75 kWh
         self.assertEqual(share, 0.0)
         self.assertIn("car first", why)
 
     def test_bank_takes_part_of_car_share_when_overflow_is_short(self):
         now, f = afternoon(8.0, cloud=60)           # no overflow above a full-rate car
-        share, why = sunset_bank_share(80, 8.0, 0.5, 0.5, now, f, LIM)
+        share, why = sunset_bank_share(70, 8.0, 0.5, 0.5, now, f, LIM)
         want, spare = 3.75 * 1.25, 4 * 7.5
         self.assertAlmostEqual(share, want / spare * min(7.5, CAR_MAX), places=2)
         self.assertIn("bank also takes", why)
@@ -146,7 +146,7 @@ class SunsetTarget(unittest.TestCase):
 
     def test_at_target_car_first(self):
         now, f = afternoon(8.0)
-        self.assertEqual(sunset_bank_share(91, 8.0, 0.5, 0.5, now, f, LIM)[0], 0.0)
+        self.assertEqual(sunset_bank_share(81, 8.0, 0.5, 0.5, now, f, LIM)[0], 0.0)
 
     def test_after_sunset_or_no_forecast_defers_to_plan(self):
         now, f = afternoon(8.0)

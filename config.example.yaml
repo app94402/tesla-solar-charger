@@ -26,7 +26,7 @@ site:
 
 limits:
   battery_kwh: 37.5
-  sunset_target_soc: 90      # bank should reach this by sunset when tomorrow looks poor
+  sunset_target_soc: 80      # bank should reach this by sunset when tomorrow looks poor
   sunset_target_good_soc: 60 # ...and only this when tomorrow is forecast good (sun goes straight to the car)
   car_floor_soc: 35          # the car never pulls the bank below this (left for other devices overnight)
   day_borrow_floor_soc: 40   # sunny days: the car may borrow from the bank in daytime, never below this

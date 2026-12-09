@@ -35,7 +35,7 @@ needs to reach the target by sunset with the forecast sun left today:
 | Sunny day, and the peak will overflow into the bank by more than it needs | The bank lends that extra to the car now (up to `max_battery_to_car_kw`, never below `day_borrow_floor_soc`) |
 
 The sunset target is `sunset_target_good_soc` (60%) when tomorrow is forecast good, otherwise
-`sunset_target_soc` (90%). "Good" means daylight cloud ≤ 25% and enough forecast sun to cover the
+`sunset_target_soc` (80%). "Good" means daylight cloud ≤ 25% and enough forecast sun to cover the
 house and refill most of the bank. The reason for each decision is shown in square brackets at the end of every log line.
 
 **Hands-off window.** From `hands_off_from` to `hands_off_until` (default 18:00–10:00) the controller
