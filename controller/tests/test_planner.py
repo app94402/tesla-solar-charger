@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from app.clients import Forecast, HourForecast
@@ -119,11 +120,18 @@ class SunsetTarget(unittest.TestCase):
         self.assertEqual(share, LIM.battery_max_charge_kw)
         self.assertIn("bank first", why)
 
-    def test_good_tomorrow_lowers_sunset_target_to_70(self):
+    def test_good_tomorrow_keeps_80_by_default(self):
         now, f = afternoon(8.0, cloud=60, tomorrow_kw=8.0)
-        self.assertEqual(sunset_bank_share(72, 8.0, 0.5, 0.5, now, f, LIM)[0], 0.0)
-        now, f = afternoon(8.0, cloud=60, tomorrow_kw=1.0)      # poor tomorrow: still aim for 90%
-        self.assertGreater(sunset_bank_share(72, 8.0, 0.5, 0.5, now, f, LIM)[0], 0.0)
+        share, why = sunset_bank_share(72, 8.0, 0.5, 0.5, now, f, LIM)
+        self.assertGreater(share, 0.0)
+        self.assertIn("sunset target 80% (tomorrow good)", why)
+
+    def test_good_tomorrow_can_lower_sunset_target(self):
+        lim = replace(LIM, sunset_target_good_soc=70)
+        now, f = afternoon(8.0, cloud=60, tomorrow_kw=8.0)
+        self.assertEqual(sunset_bank_share(72, 8.0, 0.5, 0.5, now, f, lim)[0], 0.0)
+        now, f = afternoon(8.0, cloud=60, tomorrow_kw=1.0)      # poor tomorrow: still aim for 80%
+        self.assertGreater(sunset_bank_share(72, 8.0, 0.5, 0.5, now, f, lim)[0], 0.0)
 
     def test_sunny_day_lends_only_from_peak_overflow(self):
         now, f = afternoon(12.0, start_hour=10)     # overflow ~7 x 3.8 = 26.6 kWh; 53% needs 13.9 x 1.25

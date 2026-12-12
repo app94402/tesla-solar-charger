@@ -137,3 +137,80 @@ class ExternalChange(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GridCharger(unittest.TestCase):
+    """A car drawing more than the inverters put out is on the grid charger: hands off."""
+
+    def make(self, state="Charging", amps=20, age_s=0.0):
+        a = Actuator("car", SlowTesla(), Limits(), {**CTL, "grid_detect_s": 30, "grid_margin_kw": 0.3},
+                     ProbeGate(300))
+        self.feed(a, state, amps, age_s)
+        return a
+
+    def feed(self, a, state="Charging", amps=20, age_s=0.0):
+        from datetime import datetime, timedelta
+        from app.clients import CarState
+        a.car = CarState(state, 50, 90, amps, 240, amps, 32, datetime.now() - timedelta(seconds=age_s))
+
+    def confirm(self, a, load_kw):
+        a.update_grid(load_kw, 240)
+        a.grid_since -= 31
+        return a.update_grid(load_kw, 240)
+
+    def test_car_above_inverter_output_is_on_grid(self):
+        a = self.make(amps=20)                      # 4.8 kW
+        a.update_grid(0.5, 240)
+        self.assertTrue(a.hands_off)                # suspected: already hands off
+        self.assertFalse(a.on_grid)
+        self.assertIn("grid charger", self.confirm(a, 0.5))
+        self.assertTrue(a.on_grid)
+
+    def test_car_within_inverter_output_is_solar(self):
+        a = self.make(amps=20)
+        a.update_grid(5.3, 240)                     # house 0.5 + car 4.8 from the inverters
+        self.assertFalse(a.hands_off)
+
+    def test_report_right_after_our_command_is_ignored(self):
+        a = self.make(amps=22)
+        a.last_cmd_at = time.time()                 # we just cut it to 5 A; the report predates that
+        a.update_grid(1.6, 240)
+        self.assertFalse(a.hands_off)
+
+    def test_stale_report_is_ignored(self):
+        a = self.make(amps=22, age_s=120)
+        a.update_grid(0.4, 240)
+        self.assertFalse(a.hands_off)
+
+    def test_stays_on_grid_while_plugged_in_and_stopped_or_asleep(self):
+        a = self.make(amps=20)
+        self.confirm(a, 0.5)
+        self.feed(a, "Stopped", 0)
+        a.update_grid(0.4, 240)
+        self.assertTrue(a.on_grid)
+        a.car = None                                # asleep / out of contact
+        a.update_grid(0.4, 240)
+        self.assertTrue(a.on_grid)
+        self.assertFalse(a.maybe_still_charging(True))   # never blind-stopped
+
+    def test_unplugging_clears(self):
+        a = self.make(amps=20)
+        self.confirm(a, 0.5)
+        self.feed(a, "Disconnected", 0)
+        self.assertIn("unplugged", a.update_grid(0.4, 240))
+        self.assertFalse(a.hands_off)
+
+    def test_back_within_inverter_output_clears_after_hold(self):
+        a = self.make(amps=20)
+        self.confirm(a, 0.5)
+        a.update_grid(5.3, 240)
+        self.assertTrue(a.on_grid)                  # one reading isn't enough
+        a.solar_since -= 31
+        self.assertIn("back in control", a.update_grid(5.3, 240))
+        self.assertFalse(a.hands_off)
+
+    def test_brief_mismatch_does_not_stick(self):
+        a = self.make(amps=20)
+        a.update_grid(0.5, 240)                     # one odd reading
+        a.update_grid(5.3, 240)
+        self.assertFalse(a.hands_off)

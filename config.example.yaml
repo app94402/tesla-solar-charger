@@ -26,8 +26,8 @@ site:
 
 limits:
   battery_kwh: 37.5
-  sunset_target_soc: 80      # bank should reach this by sunset when tomorrow looks poor
-  sunset_target_good_soc: 60 # ...and only this when tomorrow is forecast good (sun goes straight to the car)
+  sunset_target_soc: 80      # bank should reach at least this by sunset
+  sunset_target_good_soc: 80 # same when tomorrow is forecast good (lower it to give the car more on clear days)
   car_floor_soc: 35          # the car never pulls the bank below this (left for other devices overnight)
   day_borrow_floor_soc: 40   # sunny days: the car may borrow from the bank in daytime, never below this
   morning_floor_min: 30      # lowest projected SoC when solar takes over next morning (clear day ahead; bank refills tomorrow)
@@ -57,6 +57,8 @@ control:
   probe_cooldown_s: 300      # after PV fails to follow a probe, wait before probing again
   urgent_deficit_kw: 3.0     # stop immediately if the bank is losing more than this and the target is 0
   metrics_stale_s: 120       # stop charging if the solar service is silent this long
+  grid_margin_kw: 0.3        # car draws this much more than the inverters put out -> it's on the grid charger
+  grid_detect_s: 30          # ...for this long (and back within it this long to take control again)
 
 planner:
   interval_min: 60

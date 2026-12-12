@@ -250,6 +250,10 @@ class Actuator:
         self.last_blind_stop = 0.0
         self._stopper: threading.Thread | None = None
         self.blind_note = ""
+        self.last_cmd_at = 0.0            # last set/start/stop sent to the car
+        self.on_grid = False              # plugged into the grid charger: never touched
+        self.grid_since: float | None = None   # car drawing more than the inverters put out, since
+        self.solar_since: float | None = None  # ...and back within the inverters' output, since
 
     # -- state ---------------------------------------------------------------
     @property
@@ -303,8 +307,63 @@ class Actuator:
             amps = self.commanded
         return amps * v / 1000.0
 
+    # -- grid charger ----------------------------------------------------------
+    GRID_SETTLE_S = 20   # a report must start this long after our last command to be compared
+
+    def reported_kw(self, default_v: float) -> float:
+        """What the car itself says it draws (our own commands don't count here)."""
+        if not (self.car and self.car.charging):
+            return 0.0
+        v = float(self.car.voltage) if self.car.voltage > 50 else default_v
+        return self.car.actual_current * v / 1000.0
+
+    @property
+    def hands_off(self) -> bool:
+        """On the grid charger, or looking like it: leave the car's current alone."""
+        return self.on_grid or self.grid_since is not None
+
+    def update_grid(self, inverter_load_kw: float, default_v: float) -> str:
+        """Tell the grid charger from the solar one: the inverters' output includes everything the
+        car draws from them, so a car drawing clearly more than that output is on the grid.
+
+        The verdict holds while the car stays plugged in (also when it stops or falls asleep) and
+        is dropped when it's unplugged or draws within the inverters' output for `grid_detect_s`.
+        """
+        car = self.car
+        if car is None:
+            return ""                         # out of contact: keep what we knew
+        if not car.plugged_in:
+            was = self.on_grid
+            self.on_grid, self.grid_since, self.solar_since = False, None, None
+            return "unplugged from the grid charger" if was else ""
+        if not car.charging:
+            self.grid_since = self.solar_since = None
+            return ""
+        report_t = car.fetched_at.timestamp()
+        if report_t < self.last_cmd_at + self.GRID_SETTLE_S or time.time() - report_t > 60:
+            return ""                         # report too close to our last command, or too old
+        now = time.time()
+        hold = self.c.get("grid_detect_s", 30)
+        car_kw = self.reported_kw(default_v)
+        if car_kw - inverter_load_kw > self.c.get("grid_margin_kw", 0.3):
+            self.solar_since = None
+            self.grid_since = self.grid_since or now
+            if not self.on_grid and now - self.grid_since >= hold:
+                self.on_grid = True
+                return (f"on the grid charger (car {car_kw:.1f} kW > inverters {inverter_load_kw:.1f} kW): "
+                        f"hands off while plugged in")
+            return ""
+        self.grid_since = None
+        if self.on_grid:
+            self.solar_since = self.solar_since or now
+            if now - self.solar_since >= hold:
+                self.on_grid, self.solar_since = False, None
+                return f"charging from the inverters again (car {car_kw:.1f} kW): back in control"
+        return ""
+
     # -- actuation -----------------------------------------------------------
     def _set(self, amps: int) -> str:
+        self.last_cmd_at = time.time()
         if self.tesla.set_amps(amps):
             self.commanded, self.commanded_at = amps, time.time()
             return f"set {amps} A"
@@ -314,7 +373,7 @@ class Actuator:
         """Out of contact, but it may well be charging: last seen charging, or last seen plugged in
         while the inverters show load the house can't explain."""
         k = self.last_known
-        if self.car is not None or k is None or self.tesla.dry_run:
+        if self.car is not None or k is None or self.tesla.dry_run or self.on_grid:
             return False
         if (datetime.now() - k.fetched_at).total_seconds() > 24 * 3600:
             return False
@@ -375,6 +434,7 @@ class Actuator:
                     self.virtual_charging = False
                     self.commanded = None
                     self.gate.block()
+                    self.last_cmd_at = now
                     return "stop" if self.tesla.stop() else "stop FAILED"
                 if self.commanded != self.lim.min_amps:
                     return self._set(self.lim.min_amps) + " (holding before stop)"
@@ -522,19 +582,25 @@ def main():
             if not rd:
                 if t0 - last_reading_ok > ctl["metrics_stale_s"] and mode == "auto":
                     for a in acts:
-                        if a.car and a.car.charging:
+                        if a.car and a.car.charging and not a.hands_off:
                             msg = f"{a.name}: " + ("stop" if a.tesla.stop() else "stop FAILED") + " (solar metrics stale)"
                             log.warning(msg)
                             sh.last_action = msg
             else:
-                cands = [a for a in acts if a.candidate()]
+                # A car on the grid charger is never touched, and its power isn't the inverters'.
+                grid_notes = [f"{a.name}: {m}" for a in acts if (m := a.update_grid(rd.load_kw, lim.default_voltage))]
+                for m in grid_notes:
+                    log.info(m)
+                solar_acts = [a for a in acts if not a.hands_off]
+                cands = [a for a in solar_acts if a.candidate()]
                 # One Wall Connector: if a car we can see is plugged in, the others can't be, whatever
                 # their stale last-known state says.
-                on_charger = [a for a in acts if a.car and a.car.plugged_in]
+                on_charger = [a for a in solar_acts if a.car and a.car.plugged_in]
                 if on_charger:
                     cands = [a for a in cands if a in on_charger]
-                car_kw = sum(a.car_kw(lim.default_voltage) for a in acts)
-                volts = [float(a.car.voltage) for a in acts if a.car and a.car.charging and a.car.voltage > 50]
+                car_kw = sum(a.car_kw(lim.default_voltage) for a in solar_acts)
+                volts = [float(a.car.voltage) for a in solar_acts
+                         if a.car and a.car.charging and a.car.voltage > 50]
                 v = sum(volts) / len(volts) if volts else lim.default_voltage
                 cap = min(total_max, max(a.cap_amps() for a in cands)) if cands else lim.max_amps
                 potential = pv_potential_kw(sh, weather, now)
@@ -576,7 +642,7 @@ def main():
                 urgent = (not sun_up and rd.soc <= lim.car_floor_soc) or d.battery_flow_kw < -ctl["urgent_deficit_kw"]
                 # At night, load well above the house's usual draw with no car in contact may be a car
                 # that is charging out of Bluetooth range.
-                suspect_hidden = (not sun_up and not any(a.charging for a in acts)
+                suspect_hidden = (not sun_up and not any(a.charging for a in solar_acts)
                                   and rd.load_kw - sh.house_night_kw > 1.0)
                 # In the hands-off window (default 18:00-10:00) the car may be on the grid:
                 # no adjusting or stopping at all.
@@ -586,7 +652,7 @@ def main():
                 if suspect_hidden:
                     log.warning("night load %.2f kW is %.2f kW above the house's usual: a car may be charging "
                                 "out of Bluetooth range", rd.load_kw, rd.load_kw - sh.house_night_kw)
-                actions = []
+                actions = list(grid_notes)
                 # Don't act on the "no plan yet" placeholder after a restart (it would stop a car that
                 # tonight's real plan allows), unless the bank is already at the car floor.
                 if mode == "auto" and night_hands_off:
@@ -594,7 +660,7 @@ def main():
                 elif mode == "auto" and sh.plan is None and rd.soc > lim.car_floor_soc:
                     actions.append("waiting for the first plan")
                 elif mode == "auto":
-                    for a in acts:
+                    for a in solar_acts:
                         other_on_charger = any(b is not a for b in on_charger)
                         msg = a.step(alloc.get(a.name, 0), d.can_probe, urgent, suspect_hidden,
                                      charger_taken=other_on_charger)
@@ -607,7 +673,8 @@ def main():
                         sh.last_action = f"{now:%H:%M:%S} {action}"
                 cars_txt = " ".join(
                     f"[{a.name} {a.car.charging_state} {a.car.battery_level}%/{a.car.charge_limit_soc}% "
-                    f"{a.car.actual_current}A]" if a.car else f"[{a.name} asleep]" for a in acts) or "[no cars]"
+                    f"{a.car.actual_current}A{' grid' if a.hands_off else ''}]" if a.car
+                    else f"[{a.name} asleep{' grid' if a.hands_off else ''}]" for a in acts) or "[no cars]"
                 log.info("pv %.2f load %.2f soc %.0f%% | %s | -> %d A %s | %s%s",
                          rd.pv_kw, rd.load_kw, rd.soc, cars_txt, d.amps, alloc or "", d.reason,
                          f" | ACTION {action}" if action else "")
@@ -631,8 +698,8 @@ def _history(data: Path, now: datetime, rd: SolarReading, acts: list, d: Decisio
         if new:
             w.writerow(["time", "pv_kw", "load_kw", "soc", "flow_kw", "house_kw", "target_amps", "allocation",
                         "cars", "bank_share_kw", "morning_floor", "plan_src", "action"])
-        cars = " ".join(f"{a.name}:{a.car.charging_state}/{a.car.battery_level}%/{a.car.actual_current}A"
-                        if a.car else f"{a.name}:asleep" for a in acts)
+        cars = " ".join((f"{a.name}:{a.car.charging_state}/{a.car.battery_level}%/{a.car.actual_current}A"
+                         if a.car else f"{a.name}:asleep") + ("/grid" if a.hands_off else "") for a in acts)
         w.writerow([f"{now:%H:%M:%S}", rd.pv_kw, rd.load_kw, rd.soc, round(d.battery_flow_kw, 3),
                     round(d.house_kw, 3), d.amps, json.dumps(alloc), cars, round(plan.battery_target_kw, 2),
                     round(plan.morning_floor_soc, 1), plan.source, action])

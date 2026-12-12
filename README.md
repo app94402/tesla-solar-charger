@@ -34,14 +34,22 @@ needs to reach the target by sunset with the forecast sun left today:
 | Barely enough sun for the bank | Bank first, the car gets what's left |
 | Sunny day, and the peak will overflow into the bank by more than it needs | The bank lends that extra to the car now (up to `max_battery_to_car_kw`, never below `day_borrow_floor_soc`) |
 
-The sunset target is `sunset_target_good_soc` (60%) when tomorrow is forecast good, otherwise
-`sunset_target_soc` (80%). "Good" means daylight cloud ≤ 25% and enough forecast sun to cover the
+The sunset target is `sunset_target_soc` (80%). `sunset_target_good_soc` (also 80%) replaces it when tomorrow is forecast good;
+lower it to give the car more sun on days before a clear one. "Good" means daylight cloud ≤ 25% and enough forecast sun to cover the
 house and refill most of the bank. The reason for each decision is shown in square brackets at the end of every log line.
 
 **Hands-off window.** From `hands_off_from` to `hands_off_until` (default 18:00–10:00) the controller
 never adjusts or stops a car, e.g. because the charger is on the grid at night. Set both to the
 same time to control around the clock. The overnight rules (`night_max_amps`, morning floors) only
 apply then.
+
+**Grid charger.** A car on the grid charger is never adjusted, stopped or started. The inverters'
+output includes everything the car draws from them, so a car that reports drawing more than the
+inverters put out (by `grid_margin_kw`, for `grid_detect_s`) must be on the grid. The controller then
+leaves that car alone until it's unplugged, or until it draws within the inverters' output again for
+`grid_detect_s`. Its power doesn't count against the solar budget, and the solar charger stays
+available to the other car. A report taken within 20 s of the controller's own command is never
+used for this test, because the car may not have changed its current yet.
 
 **Safety limits** (always on while the controller is in control):
 

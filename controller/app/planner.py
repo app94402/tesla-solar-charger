@@ -173,8 +173,8 @@ def sunset_bank_share(soc: float, pv_kw: float, house_now_kw: float, house_typ_k
 
     Sun -> car directly is the efficient path (sun -> bank -> car loses ~20% in two
     conversions), so the car comes first, up to its own maximum, and the bank gets what the car
-    can't take. Only if that overflow won't bring the bank to its sunset target (70% when
-    tomorrow looks good, else 90%) does the bank also take a fraction of what the car could use.
+    can't take. Only if that overflow won't bring the bank to its sunset target (sunset_target_good_soc when
+    tomorrow looks good, else sunset_target_soc) does the bank also take a fraction of what the car could use.
     Returns None when there's no forecast or the sun is down: the hourly plan applies then.
     """
     if forecast is None:
